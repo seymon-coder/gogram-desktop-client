@@ -1446,43 +1446,8 @@ bool Application::openLocalUrl(const QString &url, QVariant context) {
 		u"^owpg://addserver/?(\\?.*)?$"_q,
 		QRegularExpression::CaseInsensitiveOption
 			| QRegularExpression::DotMatchesEverythingOption);
-	if (kOwpgAddServerRe.match(urlTrimmed).hasMatch() && !passcodeLocked()) {
-		if (!_lastActivePrimaryWindow) {
-			return true;
-		}
-		// The server encodes this link with Go's url.Values.Encode(), which
-		// -- like every application/x-www-form-urlencoded producer -- writes
-		// a literal space as '+', not '%20'. QUrlQuery only understands %XX
-		// escapes, so a raw '+' would survive decoding unchanged. host/port
-		// are never expected to contain a space, but fixing this on the RAW
-		// (still percent-encoded) query string costs nothing and keeps this
-		// parsing correct if that ever changes.
-		auto rawQuery = QUrl(urlTrimmed).query(QUrl::FullyEncoded);
-		rawQuery.replace('+', u"%20"_q);
-		const auto query = QUrlQuery(rawQuery);
-		auto server = Owpengram::Server();
-		server.host = query.queryItemValue(
-			u"host"_q,
-			QUrl::FullyDecoded).trimmed();
-		server.port = query.queryItemValue(u"port"_q).toInt();
-		if (server.host.isEmpty() || server.port <= 0) {
-			_lastActivePrimaryWindow->activate();
-			_lastActivePrimaryWindow->show(Ui::MakeInformBox(
-				tr::lng_owpengram_server_link_invalid(tr::now)));
-			return true;
-		}
-		// Add Server is already showing (e.g. from ServerSelectWidget's own
-		// button) -- see AddServerBox::IsOpen's doc comment for why this
-		// must be a no-op instead of stacking a second instance.
-		if (AddServerBox::IsOpen()) {
-			return true;
-		}
-		_lastActivePrimaryWindow->activate();
-		_lastActivePrimaryWindow->show(Box<AddServerBox>(
-			[=](Owpengram::Server) {
-				Ui::Toast::Show(tr::lng_owpengram_server_added(tr::now));
-			},
-			server));
+	if (kOwpgAddServerRe.match(urlTrimmed).hasMatch()) {
+		// This build cannot add another server, including through deep links.
 		return true;
 	}
 

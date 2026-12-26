@@ -48,19 +48,20 @@ const auto kServerLogosDir = u"owpengram_server_logos"_q;
 const auto kBuiltinIdentityFile = u"owpengram_builtin_identity.json"_q;
 constexpr auto kCheckTimeoutMs = 3000;
 constexpr auto kConnectTimeoutMs = 30000;
-const auto kOfficialDefaultHost = u"57.128.193.50"_q;
-constexpr auto kOfficialDefaultPort = 2398;
+const auto kOfficialDefaultHost = u"48.102.206.129"_q;
+constexpr auto kOfficialDefaultPort = 3398;
 
 // Default RSA public key for the built-in self-hosted OwpenGram server.
 const auto kOfficialRsaPublicKey = u"\
 -----BEGIN RSA PUBLIC KEY-----\n\
-MIIBCgKCAQEAxUi0fsjiop7kTI+c+ATHwIs+XPcircj9WL/tNASH45/phiIvxhPU\n\
-z4T6OgUfDVpQEC8SWCuq77aZAhnpZ0rfQ+h6vEv7X970wIAPT/hbyzekyWEFmH5Q\n\
-RxSPrOMKF/V0wuTOVJcoHZW5r5cK7xsVe/otdYdOgt67kITS7pqoO1BlstRuOEHL\n\
-jhaJ/40dXocrWpDQlJP2TZFwk5JF1Pbx/2mLr/asQapc/qbQP82b+iDLW8QIBT0f\n\
-+xi4Js4k7Qo9kZSuUHUCDzmJt6Z0USBxxp/tSZRVjWRaT9ORDrdyfb/mKFSt9BtC\n\
-B5VRJ1e0q7P/9/w21T0p9uV3eNXhnPnLFQIDAQAB\n\
------END RSA PUBLIC KEY-----"_q;
+MIIBCgKCAQEAvWi6u+1By5P7FkapswPmpDxZWl6N0bAqxokohTR97fvCFIoM9BsM\n\
+gW4+gXfNL4bgXf+cdTTCpY1f3twfdLPxRNcwXXSapYf25lY4nraXLDytTC53j5Rr\n\
+wGqLaV0sL48rzAlf8TSJ9r5rtCa+DbmfTueMi8SVNht7pQ0ANlnxP+3OFkLycHUM\n\
+noarcrtTgtGbrDF4UbOBX9SmERoboyIE1YJXVdkbaCQ51aVTFuml59wN8oQYgczH\n\
+gsnJCD17cJU4H7dZAc9+8Ns2Y8EdaGlJL6RswZWbqkaHXe1nW09l791+a2TCW9db\n\
+f0UNvipdSNaHgTh7JiItwfipPgT8BwMBfQIDAQAB\n\
+-----END RSA PUBLIC KEY-----\n\
+"_q;
 
 [[nodiscard]] QString ServersFilePath() {
 	return cWorkingDir() + u"tdata/"_q + kServersFile;
@@ -524,29 +525,10 @@ void ApplyFetchedIdentity(
 } // namespace
 
 [[nodiscard]] Server ServerFromStoredSelection(
-		const Storage::OwpengramServerSelection &selection) {
-	if (const auto known = FindServer(selection.id)) {
-		auto result = *known;
-		result.host = selection.host;
-		result.port = selection.port;
-		return result;
-	}
-	// Fallback for built-in ids that aren't in the live list for some reason:
-	// start from the full known profile (kind, keys, dc) and override address.
-	auto result = Server();
-	if (selection.id == QString::fromLatin1(kTelegramServerId)) {
-		result = TelegramServer();
-	} else if (selection.id == QString::fromLatin1(kOfficialServerId)) {
-		result = OfficialServer();
-	} else {
-		// Unknown custom server: a single-server backend on dc 1 by default.
-		result.name = selection.host;
-		result.isOfficial = false;
-	}
-	result.id = selection.id;
-	result.host = selection.host;
-	result.port = selection.port;
-	return result;
+		const Storage::OwpengramServerSelection &) {
+	// Always use the single bundled GoGram endpoint. Old Telegram and custom
+	// selections must never supply an address or RSA key to this client.
+	return OfficialServer();
 }
 
 QString DefaultLogoPath() {
@@ -575,8 +557,8 @@ Server TelegramServer() {
 Server OfficialServer() {
 	auto result = Server();
 	result.id = QString::fromLatin1(kOfficialServerId);
-	result.name = tr::lng_owpengram_server_official_name(tr::now);
-	result.description = tr::lng_owpengram_server_official_description(tr::now);
+	result.name = u"GoGram"_q;
+	result.description = u"GoGram messenger"_q;
 	result.logoPath = DefaultLogoPath();
 	// Whatever the operator has since set on the server itself wins over the
 	// shipped defaults -- see RefreshServersInfo(). Only these three fields:
@@ -596,7 +578,7 @@ Server OfficialServer() {
 	result.port = kOfficialDefaultPort;
 	result.rsaPublicKey = kOfficialRsaPublicKey;
 	result.multiDc = false;
-	result.mainDcId = 1;
+	result.mainDcId = 2;
 	return result;
 }
 
@@ -607,14 +589,7 @@ QString FormatEndpoint(const Server &server) {
 }
 
 std::vector<Server> ListServers() {
-	auto result = std::vector<Server>();
-	// OwpenGram first, Telegram second, then the user's own servers.
-	result.push_back(OfficialServer());
-	result.push_back(TelegramServer());
-	for (const auto &custom : ReadCustomServers()) {
-		result.push_back(custom);
-	}
-	return result;
+	return { OfficialServer() };
 }
 
 std::optional<Server> FindServer(const QString &id) {
@@ -627,125 +602,36 @@ std::optional<Server> FindServer(const QString &id) {
 }
 
 std::optional<Server> AddCustomServer(
-		const QString &name,
-		const QString &host,
-		int port,
-		const QString &description,
-		const QString &rsaPublicKey,
-		const QString &logoSourcePath,
-		bool multiDc,
-		int mainDcId) {
-	if (name.trimmed().isEmpty() || host.trimmed().isEmpty() || port <= 0) {
-		return std::nullopt;
-	}
-	auto server = Server();
-	server.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-	server.name = name.trimmed();
-	server.host = host.trimmed();
-	server.port = port;
-	server.description = description.trimmed();
-	server.rsaPublicKey = rsaPublicKey.trimmed();
-	server.isOfficial = false;
-	server.multiDc = multiDc;
-	server.mainDcId = (mainDcId > 0) ? mainDcId : 0;
-	if (!logoSourcePath.isEmpty()) {
-		if (const auto saved = SaveCustomServerLogo(server.id, logoSourcePath)) {
-			server.logoPath = *saved;
-		}
-	}
-
-	auto array = ReadCustomServersJson();
-	array.push_back(ServerToJson(server));
-	WriteCustomServersJson(array);
-	return server;
+		const QString &,
+		const QString &,
+		int,
+		const QString &,
+		const QString &,
+		const QString &,
+		bool,
+		int) {
+	return std::nullopt;
 }
 
 std::optional<Server> UpdateCustomServer(
-		const QString &id,
-		const QString &name,
-		const QString &host,
-		int port,
-		const QString &description,
-		const QString &rsaPublicKey,
-		const QString &logoSourcePath,
-		bool multiDc,
-		int mainDcId) {
-	if (id.isEmpty()
-		|| name.trimmed().isEmpty()
-		|| host.trimmed().isEmpty()
-		|| port <= 0) {
-		return std::nullopt;
-	}
-	auto array = ReadCustomServersJson();
-	auto index = -1;
-	for (auto i = 0; i != array.size(); ++i) {
-		if (array.at(i).isObject()
-			&& array.at(i).toObject().value(u"id"_q).toString() == id) {
-			index = i;
-			break;
-		}
-	}
-	if (index < 0) {
-		return std::nullopt;
-	}
-
-	auto server = Server();
-	server.id = id;
-	server.name = name.trimmed();
-	server.host = host.trimmed();
-	server.port = port;
-	server.description = description.trimmed();
-	server.rsaPublicKey = rsaPublicKey.trimmed();
-	server.isOfficial = false;
-	server.multiDc = multiDc;
-	server.mainDcId = (mainDcId > 0) ? mainDcId : 0;
-	// logoSourcePath empty means "unchanged" -- keep whatever this server
-	// already had on disk instead of silently dropping it.
-	server.logoPath = array.at(index).toObject().value(u"logoPath"_q).toString();
-	if (!logoSourcePath.isEmpty()) {
-		if (const auto saved = SaveCustomServerLogo(server.id, logoSourcePath)) {
-			server.logoPath = *saved;
-		}
-	}
-
-	array[index] = ServerToJson(server);
-	WriteCustomServersJson(array);
-	return server;
+		const QString &,
+		const QString &,
+		const QString &,
+		int,
+		const QString &,
+		const QString &,
+		const QString &,
+		bool,
+		int) {
+	return std::nullopt;
 }
 
-bool IsRemovableServer(const Server &server) {
-	return !server.isOfficial
-		&& server.id != QString::fromLatin1(kTelegramServerId)
-		&& server.id != QString::fromLatin1(kOfficialServerId);
+bool IsRemovableServer(const Server &) {
+	return false;
 }
 
-bool RemoveCustomServer(const QString &id) {
-	if (id == QString::fromLatin1(kOfficialServerId)
-		|| id == QString::fromLatin1(kTelegramServerId)) {
-		return false;
-	}
-	auto array = ReadCustomServersJson();
-	auto changed = false;
-	for (auto i = 0; i != array.size(); ++i) {
-		if (!array.at(i).isObject()) {
-			continue;
-		}
-		if (array.at(i).toObject().value(u"id"_q).toString() == id) {
-			const auto logo = array.at(i).toObject().value(u"logoPath"_q).toString();
-			RemoveCustomServerLogoFile(logo);
-			array.removeAt(i);
-			changed = true;
-			break;
-		}
-	}
-	if (changed) {
-		WriteCustomServersJson(array);
-	}
-	return changed;
-}
-
-rpl::producer<> CustomServersChanges() {
-	return CustomServersChangedStream().events();
+bool RemoveCustomServer(const QString &) {
+	return false;
 }
 
 void RestoreServerToConfig(
@@ -753,13 +639,7 @@ void RestoreServerToConfig(
 		not_null<MTP::Config*> config) {
 	const auto selection = ReadSavedServerSelection(account);
 	if (!selection) {
-		// No saved server means server selection hasn't happened yet.
-		// If the config somehow has locked options (inherited from an owpengram
-		// fallback config), unlock it so the new account doesn't silently talk
-		// to owpengram before the user picks a server.
-		if (config->dcOptions().optionsLocked()) {
-			config->dcOptions().setOptionsLocked(false);
-		}
+		ApplyServerToDcOptions(&config->dcOptions(), OfficialServer());
 		return;
 	}
 	const auto server = ServerFromStoredSelection(*selection);
@@ -805,12 +685,11 @@ void RestoreServerToConfig(
 void RestoreServerToAccount(not_null<Main::Account*> account) {
 	const auto selection = ReadSavedServerSelection(account);
 	if (!selection) {
-		// No saved server: ensure the live MTP instance isn't locked either.
 		auto &mtp = account->mtp();
-		MTP::details::SetServerTimeTrusted(&mtp, false);
-		if (mtp.dcOptions().optionsLocked()) {
-			mtp.dcOptions().setOptionsLocked(false);
-		}
+		const auto server = OfficialServer();
+		ApplyServerToDcOptions(&mtp.dcOptions(), server);
+		mtp.setMainDcId(MainDcIdForServer(server));
+		mtp.reInitConnection(mtp.mainDcId());
 		return;
 	}
 	const auto server = ServerFromStoredSelection(*selection);
@@ -880,8 +759,7 @@ bool ShouldUseCloudLangPack() {
 }
 
 bool AccountUsesTelegramServer(not_null<Main::Account*> account) {
-	return !ReadSavedServerSelection(account)
-		|| CurrentServerForAccount(account).isTelegram;
+	return false;
 }
 
 QString ResolveServerLogoPath(const QString &logoPath) {
@@ -907,15 +785,16 @@ void ApplyServerToAccount(
 		not_null<Main::Account*> account,
 		const Server &server) {
 	Expects(server.valid());
+	const auto locked = OfficialServer();
 
 	const auto previous = ReadSavedServerSelection(account);
-	if (previous && SelectionEqualsServer(*previous, server)) {
+	if (previous && SelectionEqualsServer(*previous, locked)) {
 		return;
 	}
 	account->local().writeOwpengramServer(
-		server.id,
-		server.host,
-		server.port);
+		locked.id,
+		locked.host,
+		locked.port);
 	account->resetAuthorizationKeysForServerSwitch();
 	if (account->local().peekLegacyLocalKey()) {
 		account->local().writeMtpConfig();
